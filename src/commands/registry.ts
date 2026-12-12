@@ -1,4 +1,4 @@
-import { Interaction } from 'discord.js';
+import { Interaction, VoiceChannel } from 'discord.js';
 import { AudioPlayer } from '@discordjs/voice';
 import { TtsVoiceConfig } from '../speakerConfig';
 import { SakuraVoices, loadSakuraVoices } from '../sakuraVoices';
@@ -7,6 +7,7 @@ import { buildSkipCommand, executeSkipCommand } from './skipCommand';
 import { buildQueueSizeCommand, buildQueueClearCommand, executeQueueSizeCommand, executeQueueClearCommand } from './queueCommand';
 import { buildVoiceCommand, executeVoiceCommand, handleVoiceAutocomplete } from './voiceCommand';
 import { buildVoiceResetCommand, executeVoiceResetCommand } from './voiceResetCommand';
+import { buildJoinCommand, executeJoinCommand } from './joinCommand';
 import * as path from 'path';
 
 export interface CommandHandlers {
@@ -17,6 +18,10 @@ export interface CommandHandlers {
   removeDictionaryEntry: (guildId: string, from: string) => void | Promise<void>;
   saveVoiceSetting: (guildId: string, userId: string, voice: TtsVoiceConfig, guildName: string, userName: string) => void | Promise<void>;
   removeVoiceSetting: (guildId: string, userId: string) => void | Promise<void>;
+  isChannelAllowed: (guildId: string, channelId: string) => boolean;
+  getConnectedChannelId: (guildId: string) => string | undefined;
+  leaveChannel: (guildId: string) => void;
+  joinChannel: (channel: VoiceChannel) => void;
 }
 
 export function createCommandRegistry (ttsBaseUrl: string, handlers: CommandHandlers) {
@@ -29,6 +34,7 @@ export function createCommandRegistry (ttsBaseUrl: string, handlers: CommandHand
   const skipCommand = buildSkipCommand();
   const queueSizeCommand = buildQueueSizeCommand();
   const queueClearCommand = buildQueueClearCommand();
+  const joinCommand = buildJoinCommand();
   const voiceCommand = sakuraVoices ? buildVoiceCommand(sakuraVoices) : null;
   const voiceResetCommand = isSakuraAi ? buildVoiceResetCommand() : null;
 
@@ -37,6 +43,7 @@ export function createCommandRegistry (ttsBaseUrl: string, handlers: CommandHand
     skipCommand.toJSON(),
     queueSizeCommand.toJSON(),
     queueClearCommand.toJSON(),
+    joinCommand.toJSON(),
     ...(voiceCommand && voiceResetCommand
       ? [voiceCommand.toJSON(), voiceResetCommand.toJSON()]
       : [])
@@ -58,6 +65,13 @@ export function createCommandRegistry (ttsBaseUrl: string, handlers: CommandHand
         await executeQueueSizeCommand(interaction, handlers.getQueueSize);
       } else if (interaction.commandName === queueClearCommand.name) {
         await executeQueueClearCommand(interaction, handlers.clearQueue);
+      } else if (interaction.commandName === joinCommand.name) {
+        await executeJoinCommand(interaction, {
+          isAllowed: handlers.isChannelAllowed,
+          getConnectedChannelId: handlers.getConnectedChannelId,
+          leave: handlers.leaveChannel,
+          join: handlers.joinChannel
+        });
       } else if (voiceResetCommand && interaction.commandName === voiceResetCommand.name) {
         await executeVoiceResetCommand(interaction, handlers.removeVoiceSetting);
       }

@@ -302,7 +302,7 @@ describe('ConnectionManager', () => {
     });
 
     describe('退出理由の通知', () => {
-      const RESUME_HINT = '読み上げを再開するには、ボイスチャンネルに入り直してください。';
+      const RESUME_HINT = '読み上げを再開するには、ボイスチャンネルに入り直すか /join を実行してください。';
 
       it('再接続をあきらめて退出するときは、参加していたチャンネルに理由を知らせる', () => {
         manager.register('guild1', createEmitterConnection('signalling') as any, player as any);

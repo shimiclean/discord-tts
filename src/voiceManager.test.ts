@@ -1,4 +1,4 @@
-import { shouldBotJoin, shouldBotLeave } from './voiceManager';
+import { hasHumanMember, shouldBotJoin, shouldBotLeave } from './voiceManager';
 import { VoiceChannel, GuildMember } from 'discord.js';
 
 function createMockMember (id: string, isBot: boolean): GuildMember {
@@ -11,6 +11,26 @@ function createMockVoiceChannel (
   const collection = new Map(members.map((m) => [m.id, m]));
   return { members: collection } as unknown as VoiceChannel;
 }
+
+describe('hasHumanMember', () => {
+  it('人間のユーザーがいる場合、trueを返す', () => {
+    expect(hasHumanMember(createMockVoiceChannel([createMockMember('user1', false)]))).toBe(true);
+  });
+
+  it('Botと人間がいる場合、trueを返す', () => {
+    const channel = createMockVoiceChannel([createMockMember('bot1', true), createMockMember('user1', false)]);
+    expect(hasHumanMember(channel)).toBe(true);
+  });
+
+  it('Botしかいない場合、falseを返す', () => {
+    const channel = createMockVoiceChannel([createMockMember('bot1', true), createMockMember('bot2', true)]);
+    expect(hasHumanMember(channel)).toBe(false);
+  });
+
+  it('誰もいない場合、falseを返す', () => {
+    expect(hasHumanMember(createMockVoiceChannel([]))).toBe(false);
+  });
+});
 
 describe('shouldBotJoin', () => {
   it('人間のユーザーがいてBotがいない場合、trueを返す', () => {

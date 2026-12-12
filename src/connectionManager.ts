@@ -61,7 +61,7 @@ function attachPlayerLogging (guildId: string, player: AudioPlayer): void {
 }
 
 // 接続の問題で退出するときにユーザーへ知らせる文面（突然いなくなると理由が分からないため）
-const RESUME_HINT = '読み上げを再開するには、ボイスチャンネルに入り直してください。';
+const RESUME_HINT = '読み上げを再開するには、ボイスチャンネルに入り直すか /join を実行してください。';
 const LEAVE_MESSAGES = {
   readyTimeout: `ボイスチャンネルへの接続が確立できない状態が続いたため、読み上げを停止して退出しました。${RESUME_HINT}`,
   rejoinFailed: `ボイスチャンネルへの再接続に失敗したため、読み上げを停止して退出しました。${RESUME_HINT}`,

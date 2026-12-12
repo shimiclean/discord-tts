@@ -198,7 +198,11 @@ const commandRegistry = createCommandRegistry(config.ttsBaseUrl, {
   removeVoiceSetting: async (guildId, userId) => {
     await removeUserVoiceSetting(speakersPath, guildId, userId);
     speakerConfig.reload();
-  }
+  },
+  isChannelAllowed: (guildId, channelId) => channelFilter.isAllowed(guildId, channelId),
+  getConnectedChannelId: (guildId) => connections.getChannelId(guildId),
+  leaveChannel: (guildId) => connections.remove(guildId),
+  joinChannel: (channel) => joinAndRegister(channel.guild, channel)
 });
 
 client.once(Events.ClientReady, async (c) => {

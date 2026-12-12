@@ -9,7 +9,11 @@ describe('createCommandRegistry', () => {
     saveDictionaryEntry: jest.fn(),
     removeDictionaryEntry: jest.fn(),
     saveVoiceSetting: jest.fn(),
-    removeVoiceSetting: jest.fn()
+    removeVoiceSetting: jest.fn(),
+    isChannelAllowed: jest.fn().mockReturnValue(true),
+    getConnectedChannelId: jest.fn(),
+    leaveChannel: jest.fn(),
+    joinChannel: jest.fn()
   };
 
   beforeEach(() => {
@@ -19,12 +23,13 @@ describe('createCommandRegistry', () => {
   describe('さくらのAI Engine無効時', () => {
     const registry = createCommandRegistry('https://other-tts.example.com', handlers);
 
-    it('commandBodyにdictionary・skip・queue-size・queue-clearが含まれる', () => {
+    it('commandBodyにdictionary・skip・queue-size・queue-clear・joinが含まれる', () => {
       const names = registry.commandBody.map((c: any) => c.name);
       expect(names).toContain('dictionary');
       expect(names).toContain('skip');
       expect(names).toContain('queue-size');
       expect(names).toContain('queue-clear');
+      expect(names).toContain('join');
     });
 
     it('commandBodyにvoice・voice-resetが含まれない', () => {
@@ -102,6 +107,16 @@ describe('createCommandRegistry', () => {
       });
       await registry.handleInteraction(interaction as any);
       expect(handlers.removeDictionaryEntry).toHaveBeenCalledWith('guild1', 'hello');
+    });
+
+    it('joinコマンドでjoinChannelが呼ばれる', async () => {
+      const interaction = createChatInputInteraction('join');
+      const channel = { type: ChannelType.GuildVoice, id: 'channel1', members: new Map([['user1', { user: { bot: false } }]]) };
+      (interaction as any).channel = channel;
+      await registry.handleInteraction(interaction as any);
+      expect(handlers.isChannelAllowed).toHaveBeenCalledWith('guild1', 'channel1');
+      expect(handlers.getConnectedChannelId).toHaveBeenCalledWith('guild1');
+      expect(handlers.joinChannel).toHaveBeenCalledWith(channel);
     });
 
     it('未知のコマンドは無視される', async () => {
