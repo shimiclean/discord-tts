@@ -11,6 +11,7 @@ import {
 } from 'discord.js';
 import {
   joinVoiceChannel,
+  VoiceConnection,
   createAudioPlayer,
   createAudioResource,
   AudioPlayerStatus,
@@ -22,6 +23,7 @@ import { loadConfig } from './config';
 import { TtsClient } from './tts';
 import { shouldBotJoin } from './voiceManager';
 import { ConnectionManager } from './connectionManager';
+import { withRetry } from './retry';
 import { MessageQueue } from './messageQueue';
 import { formatTtsMessage, resolveMentions, shouldSkipMessage } from './ttsFormatter';
 import { loadChannelFilter } from './channelFilter';
@@ -65,7 +67,30 @@ const client = new Client({
   ]
 });
 
-const connections = new ConnectionManager();
+function joinVoice (guildId: string, channelId: string): VoiceConnection {
+  const guild = client.guilds.cache.get(guildId);
+  if (!guild) {
+    throw new Error(`ギルドが見つかりません: ${guildId}`);
+  }
+  return joinVoiceChannel({
+    channelId,
+    guildId,
+    adapterCreator: guild.voiceAdapterCreator
+  });
+}
+
+// 接続の問題で退出した理由を、ボイスチャンネルのテキストチャットに書き込む
+function notifyLeave (guildId: string, channelId: string, message: string): void {
+  const channel = client.channels.cache.get(channelId);
+  if (channel?.type !== ChannelType.GuildVoice) {
+    return;
+  }
+  console.log(`退出理由を投稿 (${guildId}): ${message}`);
+  withRetry('退出理由の投稿エラー', () => channel.send(message));
+}
+
+// 一定時間 Ready にならない接続は、同じチャンネルに参加し直して作り直す
+const connections = new ConnectionManager({ rejoin: joinVoice, notifyLeave });
 const messageQueue = new MessageQueue<Readable>({
   consume: async (guildId, stream) => {
     const player = connections.getPlayer(guildId);
@@ -138,11 +163,7 @@ function enqueueTts (
 }
 
 function joinAndRegister (guild: Guild, channel: VoiceChannel): void {
-  const connection = joinVoiceChannel({
-    channelId: channel.id,
-    guildId: guild.id,
-    adapterCreator: guild.voiceAdapterCreator
-  });
+  const connection = joinVoice(guild.id, channel.id);
 
   const player = createAudioPlayer();
   connection.subscribe(player);

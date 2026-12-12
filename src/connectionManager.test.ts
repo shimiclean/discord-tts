@@ -40,12 +40,27 @@ jest.mock('@discordjs/voice', () => ({
 }));
 
 // 状態遷移・error イベントを実際に発火させるためのモック
-function createEmitterConnection (channelId = 'channel1') {
+function createEmitterConnection (status = 'ready', channelId: string | null = 'channel1') {
   return Object.assign(new EventEmitter(), {
     destroy: jest.fn(),
+    subscribe: jest.fn(),
+    state: { status },
     joinConfig: { channelId }
   });
 }
+
+type EmitterConnection = ReturnType<typeof createEmitterConnection>;
+
+// 状態を変えて stateChange を発火する（実際の VoiceConnection と同じく state も更新する）
+function changeStatus (connection: EmitterConnection, status: string): void {
+  const oldState = connection.state;
+  connection.state = { status };
+  connection.emit('stateChange', oldState, connection.state);
+}
+
+// 再接続で作られる新しい接続（既定では Ready にならない）
+const mockRejoin = jest.fn((_guildId: string, _channelId: string) => createEmitterConnection('signalling'));
+const mockNotifyLeave = jest.fn();
 
 function createEmitterPlayer () {
   return Object.assign(new EventEmitter(), {
@@ -70,7 +85,323 @@ describe('ConnectionManager', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
-    manager = new ConnectionManager();
+    jest.useFakeTimers();
+    manager = new ConnectionManager({ rejoin: mockRejoin as any, notifyLeave: mockNotifyLeave });
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  describe('Ready にならない接続の自動再接続', () => {
+    let warnSpy: jest.SpyInstance;
+    let errorSpy: jest.SpyInstance;
+    let player: ReturnType<typeof createEmitterPlayer>;
+
+    beforeEach(() => {
+      jest.spyOn(console, 'log').mockImplementation(() => {});
+      warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
+      errorSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+      player = createEmitterPlayer();
+    });
+
+    afterEach(() => {
+      jest.restoreAllMocks();
+    });
+
+    // 直近の再接続で作られた接続
+    const lastRejoined = (): EmitterConnection => mockRejoin.mock.results[mockRejoin.mock.results.length - 1].value;
+
+    it('登録から15秒以内に Ready にならなければ、同じチャンネルに参加し直してプレイヤーをつなぎ直す', () => {
+      const connection = createEmitterConnection('signalling');
+      manager.register('guild1', connection as any, player as any);
+
+      jest.advanceTimersByTime(15_000);
+
+      expect(connection.destroy).toHaveBeenCalled();
+      expect(mockRejoin).toHaveBeenCalledWith('guild1', 'channel1');
+      expect(lastRejoined().subscribe).toHaveBeenCalledWith(player);
+      // 一時停止中の読み上げを再接続後に再生できるよう、プレイヤーは使い回す
+      expect(manager.getPlayer('guild1')).toBe(player);
+      expect(warnSpy).toHaveBeenCalledWith('ボイス接続 (guild1): 15秒以内に Ready にならないため再接続します (1/3)');
+    });
+
+    it('14.999秒の時点ではまだ再接続しない', () => {
+      manager.register('guild1', createEmitterConnection('signalling') as any, player as any);
+
+      jest.advanceTimersByTime(14_999);
+      expect(mockRejoin).not.toHaveBeenCalled();
+
+      jest.advanceTimersByTime(1);
+      expect(mockRejoin).toHaveBeenCalledTimes(1);
+    });
+
+    it('15秒以内に Ready になれば再接続しない', () => {
+      const connection = createEmitterConnection('signalling');
+      manager.register('guild1', connection as any, player as any);
+
+      jest.advanceTimersByTime(10_000);
+      changeStatus(connection, 'ready');
+      jest.advanceTimersByTime(60_000);
+
+      expect(mockRejoin).not.toHaveBeenCalled();
+    });
+
+    it('登録時に Ready なら監視しない', () => {
+      manager.register('guild1', createEmitterConnection('ready') as any, player as any);
+
+      jest.advanceTimersByTime(60_000);
+
+      expect(mockRejoin).not.toHaveBeenCalled();
+    });
+
+    it('Ready から外れたら、そこから15秒で再接続する', () => {
+      const connection = createEmitterConnection('ready');
+      manager.register('guild1', connection as any, player as any);
+
+      jest.advanceTimersByTime(100_000);
+      changeStatus(connection, 'signalling');
+      jest.advanceTimersByTime(14_999);
+      expect(mockRejoin).not.toHaveBeenCalled();
+
+      jest.advanceTimersByTime(1);
+      expect(mockRejoin).toHaveBeenCalledTimes(1);
+    });
+
+    it('Ready でない状態の間で遷移しても、最初に Ready でなくなった時点から数える', () => {
+      // signalling ⇄ connecting を繰り返して Ready にならない場合も15秒で打ち切る
+      const connection = createEmitterConnection('signalling');
+      manager.register('guild1', connection as any, player as any);
+
+      jest.advanceTimersByTime(10_000);
+      changeStatus(connection, 'connecting');
+      changeStatus(connection, 'signalling');
+      jest.advanceTimersByTime(5_000);
+
+      expect(mockRejoin).toHaveBeenCalledTimes(1);
+    });
+
+    it('再接続後の接続も Ready にならなければ再度再接続する', () => {
+      manager.register('guild1', createEmitterConnection('signalling') as any, player as any);
+
+      jest.advanceTimersByTime(15_000);
+      const second = lastRejoined();
+      jest.advanceTimersByTime(15_000);
+
+      expect(mockRejoin).toHaveBeenCalledTimes(2);
+      expect(second.destroy).toHaveBeenCalled();
+      expect(warnSpy).toHaveBeenCalledWith('ボイス接続 (guild1): 15秒以内に Ready にならないため再接続します (2/3)');
+    });
+
+    it('3回再接続しても Ready にならなければ、再接続をやめて退出する', () => {
+      manager.register('guild1', createEmitterConnection('signalling') as any, player as any);
+
+      jest.advanceTimersByTime(15_000 * 3);
+      expect(mockRejoin).toHaveBeenCalledTimes(3);
+      const third = lastRejoined();
+
+      jest.advanceTimersByTime(15_000);
+
+      expect(mockRejoin).toHaveBeenCalledTimes(3);
+      expect(third.destroy).toHaveBeenCalled();
+      expect(player.stop).toHaveBeenCalled();
+      expect(manager.has('guild1')).toBe(false);
+      expect(warnSpy).toHaveBeenCalledWith('ボイス接続 (guild1): 3回再接続しても Ready にならないため退出します');
+    });
+
+    it('再接続後に Ready になれば回数をリセットする', () => {
+      manager.register('guild1', createEmitterConnection('signalling') as any, player as any);
+      jest.advanceTimersByTime(15_000 * 2);
+      const second = lastRejoined();
+      changeStatus(second, 'ready');
+
+      // しばらくして再び Ready でなくなった場合は1回目から数え直す
+      jest.advanceTimersByTime(100_000);
+      changeStatus(second, 'signalling');
+      jest.advanceTimersByTime(15_000);
+
+      expect(warnSpy).toHaveBeenLastCalledWith('ボイス接続 (guild1): 15秒以内に Ready にならないため再接続します (1/3)');
+    });
+
+    it('置き換えられた古い接続の状態変化は監視に影響しない', () => {
+      const old = createEmitterConnection('signalling');
+      manager.register('guild1', old as any, player as any);
+      jest.advanceTimersByTime(15_000);
+      const current = lastRejoined();
+
+      // 古い接続が Ready になっても、現在の接続の監視は止まらない
+      changeStatus(old, 'ready');
+      jest.advanceTimersByTime(15_000);
+      expect(mockRejoin).toHaveBeenCalledTimes(2);
+
+      // 古い接続が Ready でなくなっても、現在の接続の監視は始まらない
+      changeStatus(lastRejoined(), 'ready');
+      changeStatus(current, 'signalling');
+      jest.advanceTimersByTime(60_000);
+      expect(mockRejoin).toHaveBeenCalledTimes(2);
+    });
+
+    it('置き換えられた古い接続が切断されても、現在の接続は破棄しない', async () => {
+      const old = createEmitterConnection('signalling');
+      manager.register('guild1', old as any, player as any);
+      jest.advanceTimersByTime(15_000);
+      changeStatus(lastRejoined(), 'ready');
+
+      old.emit('disconnected');
+      await jest.advanceTimersByTimeAsync(1);
+
+      expect(manager.has('guild1')).toBe(true);
+    });
+
+    it('再接続で参加し直すのに失敗したらエラーログを出して退出する', () => {
+      const error = new Error('ギルドが見つかりません');
+      mockRejoin.mockImplementationOnce(() => { throw error; });
+      manager.register('guild1', createEmitterConnection('signalling') as any, player as any);
+
+      jest.advanceTimersByTime(15_000);
+
+      expect(errorSpy).toHaveBeenCalledWith('ボイス接続 (guild1): 再接続に失敗しました', error);
+      expect(manager.has('guild1')).toBe(false);
+    });
+
+    it('参加先のチャンネルが分からない接続は再接続せずに退出する', () => {
+      manager.register('guild1', createEmitterConnection('signalling', null) as any, player as any);
+
+      jest.advanceTimersByTime(15_000);
+
+      expect(mockRejoin).not.toHaveBeenCalled();
+      expect(manager.has('guild1')).toBe(false);
+    });
+
+    it('remove した後は再接続しない', () => {
+      manager.register('guild1', createEmitterConnection('signalling') as any, player as any);
+
+      manager.remove('guild1');
+      jest.advanceTimersByTime(60_000);
+
+      expect(mockRejoin).not.toHaveBeenCalled();
+    });
+
+    it('destroyAll した後は再接続しない', () => {
+      manager.register('guild1', createEmitterConnection('signalling') as any, player as any);
+      manager.register('guild2', createEmitterConnection('signalling') as any, createEmitterPlayer() as any);
+
+      manager.destroyAll();
+      jest.advanceTimersByTime(60_000);
+
+      expect(mockRejoin).not.toHaveBeenCalled();
+    });
+
+    it('上書き登録した場合は古い接続の監視を止める', () => {
+      manager.register('guild1', createEmitterConnection('signalling') as any, player as any);
+      manager.register('guild1', createEmitterConnection('ready') as any, createEmitterPlayer() as any);
+
+      jest.advanceTimersByTime(60_000);
+
+      expect(mockRejoin).not.toHaveBeenCalled();
+    });
+
+    describe('退出理由の通知', () => {
+      const RESUME_HINT = '読み上げを再開するには、ボイスチャンネルに入り直してください。';
+
+      it('再接続をあきらめて退出するときは、参加していたチャンネルに理由を知らせる', () => {
+        manager.register('guild1', createEmitterConnection('signalling') as any, player as any);
+
+        jest.advanceTimersByTime(15_000 * 4);
+
+        expect(mockNotifyLeave).toHaveBeenCalledTimes(1);
+        expect(mockNotifyLeave).toHaveBeenCalledWith('guild1', 'channel1',
+          `ボイスチャンネルへの接続が確立できない状態が続いたため、読み上げを停止して退出しました。${RESUME_HINT}`);
+      });
+
+      it('再接続の途中（上限に達する前）は知らせない', () => {
+        manager.register('guild1', createEmitterConnection('signalling') as any, player as any);
+
+        jest.advanceTimersByTime(15_000 * 3);
+
+        expect(mockNotifyLeave).not.toHaveBeenCalled();
+      });
+
+      it('参加し直すのに失敗して退出するときも理由を知らせる', () => {
+        mockRejoin.mockImplementationOnce(() => { throw new Error('ギルドが見つかりません'); });
+        manager.register('guild1', createEmitterConnection('signalling') as any, player as any);
+
+        jest.advanceTimersByTime(15_000);
+
+        expect(mockNotifyLeave).toHaveBeenCalledWith('guild1', 'channel1',
+          `ボイスチャンネルへの再接続に失敗したため、読み上げを停止して退出しました。${RESUME_HINT}`);
+      });
+
+      it('切断から復帰できずに退出するときも理由を知らせる', async () => {
+        const connection = createEmitterConnection('ready');
+        manager.register('guild1', connection as any, player as any);
+
+        connection.emit('disconnected');
+        await jest.advanceTimersByTimeAsync(1);
+
+        expect(manager.has('guild1')).toBe(false);
+        expect(mockNotifyLeave).toHaveBeenCalledWith('guild1', 'channel1',
+          `ボイスチャンネルから切断され、再接続できなかったため、読み上げを停止して退出しました。${RESUME_HINT}`);
+      });
+
+      it('置き換えられた古い接続が切断されても知らせない', async () => {
+        const old = createEmitterConnection('signalling');
+        manager.register('guild1', old as any, player as any);
+        jest.advanceTimersByTime(15_000);
+        changeStatus(lastRejoined(), 'ready');
+
+        old.emit('disconnected');
+        await jest.advanceTimersByTimeAsync(1);
+
+        expect(mockNotifyLeave).not.toHaveBeenCalled();
+      });
+
+      it('参加先のチャンネルが分からない場合は知らせる先がないので知らせない', () => {
+        manager.register('guild1', createEmitterConnection('signalling', null) as any, player as any);
+
+        jest.advanceTimersByTime(15_000);
+
+        expect(manager.has('guild1')).toBe(false);
+        expect(mockNotifyLeave).not.toHaveBeenCalled();
+      });
+
+      it('全員が退出した場合などの通常の remove では知らせない', () => {
+        manager.register('guild1', createEmitterConnection('ready') as any, player as any);
+
+        manager.remove('guild1');
+
+        expect(mockNotifyLeave).not.toHaveBeenCalled();
+      });
+
+      it('destroyAll（シャットダウン）では知らせない', () => {
+        manager.register('guild1', createEmitterConnection('ready') as any, player as any);
+
+        manager.destroyAll();
+
+        expect(mockNotifyLeave).not.toHaveBeenCalled();
+      });
+    });
+
+    it('再接続した接続にも状態のログを付ける', () => {
+      const logSpy = jest.spyOn(console, 'log').mockImplementation(() => {});
+      manager.register('guild1', createEmitterConnection('signalling') as any, player as any);
+      jest.advanceTimersByTime(15_000);
+
+      changeStatus(lastRejoined(), 'ready');
+
+      expect(logSpy).toHaveBeenCalledWith('ボイス接続 (guild1): signalling → ready');
+    });
+
+    it('再接続してもプレイヤーのログは重複して出ない', () => {
+      const logSpy = jest.spyOn(console, 'log').mockImplementation(() => {});
+      manager.register('guild1', createEmitterConnection('signalling') as any, player as any);
+      jest.advanceTimersByTime(15_000 * 2);
+      logSpy.mockClear();
+
+      player.emit('stateChange', { status: 'playing' }, { status: 'autopaused' });
+
+      expect(logSpy).toHaveBeenCalledTimes(1);
+    });
   });
 
   describe('register', () => {
