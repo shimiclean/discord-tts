@@ -30,7 +30,7 @@
   - LGPL 版を選ぶ（GPL 版ではない）: 使用する `atempo` フィルタと opus エンコーダはどちらも LGPL 版に含まれており、GPL コードを含めない方がイメージ再配布時の制約が軽い
   - `latest` タグは master のローリングビルドなので、ビルドのたびに別のコミットが入る。ビルドを固定したい場合は `ffmpeg-nX.Y-latest-linux64-lgpl-X.Y.tar.xz` 形式のリリースビルドに切り替える
 - 依存の overrides（`package.json` の `overrides`）
-  - `tar: ^7.5.22` — `@discordjs/opus` → `@discordjs/node-pre-gyp` が要求する `tar ^6.1.11` は修正打ち切りで、npm audit が critical/high を「No fix available」として報告するため強制昇格。node-pre-gyp が使うのは `tar.extract({cwd, strip, onentry})` のみで、tar 7 の破壊的変更（Node 18+、ESM 化、`Parse`→`Parser` 等のクラス名変更、`chmod` デフォルト反転）はいずれも該当しない。node-pre-gyp が tar 7 に対応したら削除する
+  - `tar: ^7.5.24` — `@discordjs/opus` → `@discordjs/node-pre-gyp` が要求する `tar ^6.1.11` は修正打ち切りで、npm audit が critical/high を「No fix available」として報告するため強制昇格。node-pre-gyp が使うのは `tar.extract({cwd, strip, onentry})` のみで、tar 7 の破壊的変更（Node 18+、ESM 化、`Parse`→`Parser` 等のクラス名変更、`chmod` デフォルト反転）はいずれも該当しない。node-pre-gyp が tar 7 に対応したら削除する
 
 ## ツール
 
