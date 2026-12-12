@@ -23,7 +23,7 @@
 - テスト: Jest
 - リンター: ESLint 10（ネイティブ Flat Config: `eslint.config.js`、@stylistic / typescript-eslint / eslint-plugin-n / eslint-plugin-promise を直接構成。旧 neostandard 相当のルール）
 - CI: GitHub Actions（`.github/workflows/ci.yml`）— push / PR 時に lint・test・build を並行実行
-- 主要ライブラリ: discord.js, @discordjs/voice, @discordjs/opus, openai（TTS・Chat API 用）, sharp（画像リサイズ・JPEG 変換）, yaml
+- 主要ライブラリ: discord.js, @discordjs/voice, @discordjs/opus, openai（TTS・Chat API 用）, sharp（画像リサイズ・JPEG 変換）, yaml, emojibase-data（絵文字の日本語名。型定義のため開発依存に emojibase）
 - ffmpeg: Dockerfile の専用ステージで [BtbN/FFmpeg-Builds](https://github.com/BtbN/FFmpeg-Builds) の `ffmpeg-master-latest-linux64-lgpl.tar.xz` を取得し、`ffmpeg` バイナリのみを実行イメージへコピーする（apt の ffmpeg は使わない）
   - 理由: 常に最新の ffmpeg を使うため。加えて Debian の `apt-get install ffmpeg` は 359 パッケージ・629MiB を追加するが、外部ライブラリを静的リンクしたこのビルドは単一バイナリ 112MiB で済み、イメージが 1.06GB から 523MB に縮む
   - 前提: x86_64 かつ glibc 2.28 以上（バイナリの動的依存は glibc 系のみ）。arm64 で動かす場合は URL を `linuxarm64-lgpl` に差し替える必要がある
@@ -102,6 +102,13 @@
 - ユーザー名にも同じサニタイズを適用
 - 150文字超は切り取り「以下略」を付加
 - 本文が空で添付ありの場合は枚数・本数を読み上げ（画像N枚・動画N本）
+- 絵文字のみの投稿（絵文字と空白だけで構成され、添付なし）は絵文字の名前を読み上げる（「🚽」だけで離席を伝えるなど、意味を持つことがあるため）。文章中の絵文字は従来通り削除する
+  - Unicode 絵文字は Unicode CLDR の日本語名（emojibase-data の `ja/compact.json`）を読む（例:「🚽」→「便器」）。肌色違いは修飾子を除いた元の絵文字の名前、VS16 の有無は区別しない。データに無い絵文字は「絵文字」
+  - カスタム絵文字は「絵文字」と読む
+  - 国旗（地域指示子2文字）・ZWJ シーケンス・タグシーケンスの旗はそれぞれ1つの絵文字として扱う
+  - 複数の場合は名前を「、」でつなぐ。連続して同じ読みになるもの（連打・肌色違い・カスタム絵文字の連続）は1つにまとめる。離れた位置の重複はまとめない
+  - Unicode 絵文字の名前には辞書を適用する（「便器」→「トイレ」などの言い換えは辞書で行う）。「絵文字」は定型文なので適用しない
+  - 添付がある場合は従来通り添付の枚数を読む（絵文字は添付のキャプションとみなす）。コードブロック・引用内の絵文字や、解決できないメンションが混ざる場合は対象外
 
 ### 画像概要（マルチモーダル）
 

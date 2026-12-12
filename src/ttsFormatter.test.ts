@@ -433,6 +433,130 @@ describe('formatTtsMessage', () => {
       const result = formatTtsMessage('番号1\uFE0F\u20E3です', defaultUser);
       expect(result).toBe('テスト太郎、番号です');
     });
+
+    it('国旗絵文字を削除する', () => {
+      const result = formatTtsMessage('日本🇯🇵です', defaultUser);
+      expect(result).toBe('テスト太郎、日本です');
+    });
+
+    it('タグシーケンスの旗はタグ文字ごと削除する', () => {
+      const result = formatTtsMessage('イングランド🏴\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}です', defaultUser);
+      expect(result).toBe('テスト太郎、イングランドです');
+    });
+  });
+
+  describe('絵文字のみの投稿', () => {
+    it('Unicode 絵文字1つだけの場合は絵文字の名前を読み上げる', () => {
+      const result = formatTtsMessage('🚽', defaultUser);
+      expect(result).toBe('テスト太郎、便器');
+    });
+
+    it('カスタム絵文字だけの場合は「絵文字」と読み上げる', () => {
+      expect(formatTtsMessage('<:smile:123456>', defaultUser)).toBe('テスト太郎、絵文字');
+      expect(formatTtsMessage('<a:dance:789012>', defaultUser)).toBe('テスト太郎、絵文字');
+    });
+
+    it('複数の絵文字は名前を「、」でつないで読み上げる', () => {
+      const result = formatTtsMessage('🚽🏃', defaultUser);
+      expect(result).toBe('テスト太郎、便器、走る人');
+    });
+
+    it('Unicode 絵文字とカスタム絵文字が混在していてもそれぞれ読み上げる', () => {
+      const result = formatTtsMessage('🚽<:smile:123456>', defaultUser);
+      expect(result).toBe('テスト太郎、便器、絵文字');
+    });
+
+    it('同じ絵文字が連続する場合は1回だけ読み上げる', () => {
+      const result = formatTtsMessage('😂😂😂', defaultUser);
+      expect(result).toBe('テスト太郎、嬉し泣き');
+    });
+
+    it('連続するカスタム絵文字は種類が違っても「絵文字」を1回だけ読み上げる', () => {
+      const result = formatTtsMessage('<:a:1><:b:2><a:c:3>', defaultUser);
+      expect(result).toBe('テスト太郎、絵文字');
+    });
+
+    it('肌色だけが違う連続した絵文字は同じ名前なので1回だけ読み上げる', () => {
+      const result = formatTtsMessage('👍👍🏻👍🏿', defaultUser);
+      expect(result).toBe('テスト太郎、サムズアップ');
+    });
+
+    it('離れた位置の重複はまとめない', () => {
+      const result = formatTtsMessage('😂🚽😂', defaultUser);
+      expect(result).toBe('テスト太郎、嬉し泣き、便器、嬉し泣き');
+    });
+
+    it('絵文字の間や前後の空白・改行は無視する', () => {
+      const result = formatTtsMessage('  🚽 \n 🏃\n', defaultUser);
+      expect(result).toBe('テスト太郎、便器、走る人');
+    });
+
+    it('国旗は2文字で1つの絵文字として読み上げる', () => {
+      const result = formatTtsMessage('🇯🇵', defaultUser);
+      expect(result).toBe('テスト太郎、旗: 日本');
+    });
+
+    it('ZWJ シーケンスは1つの絵文字として読み上げる', () => {
+      const result = formatTtsMessage('👨‍👩‍👧', defaultUser);
+      expect(result).toBe('テスト太郎、家族: 男性 女性 女の子');
+    });
+
+    it('タグシーケンスの旗は1つの絵文字として読み上げる', () => {
+      const result = formatTtsMessage('🏴\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}', defaultUser);
+      expect(result).toBe('テスト太郎、旗: イングランド');
+    });
+
+    it('名前が見つからない Unicode 絵文字は「絵文字」と読み上げる', () => {
+      const result = formatTtsMessage('🇦🇦', defaultUser);
+      expect(result).toBe('テスト太郎、絵文字');
+    });
+
+    it('文章中の絵文字は従来通り削除して名前を読まない', () => {
+      const result = formatTtsMessage('🚽行ってきます', defaultUser);
+      expect(result).toBe('テスト太郎、行ってきます');
+    });
+
+    it('skipName が true の場合は名前だけを読み上げる', () => {
+      const result = formatTtsMessage('🚽', defaultUser, undefined, undefined, true);
+      expect(result).toBe('便器');
+    });
+
+    it('リプライでもリプライ先に続けて絵文字名を読み上げる', () => {
+      const result = formatTtsMessage('👍', defaultUser, undefined, undefined, false, { nickname: null, displayName: '花子' });
+      expect(result).toBe('テスト太郎、花子へのリプライ、サムズアップ');
+    });
+
+    it('添付がある場合は絵文字名ではなく従来通り添付を読み上げる', () => {
+      const result = formatTtsMessage('🚽', defaultUser, undefined, { image: 1, video: 0 });
+      expect(result).toBe('テスト太郎、画像');
+    });
+
+    it('スポイラー添付がある場合は「ネタバレ防止」と読み上げる', () => {
+      const result = formatTtsMessage('🚽', defaultUser, undefined, { image: 1, video: 0, spoiler: true });
+      expect(result).toBe('テスト太郎、ネタバレ防止');
+    });
+
+    it('解決できないメンションが混ざる場合は絵文字のみとみなさない', () => {
+      const result = formatTtsMessage('🚽<@123>', defaultUser);
+      expect(result).toBe('');
+    });
+
+    it('コードブロック内の絵文字は「コード省略」になり名前を読まない', () => {
+      const result = formatTtsMessage('```\n🚽\n```', defaultUser);
+      expect(result).toBe('テスト太郎、コード省略');
+    });
+
+    it('引用内の絵文字は「引用省略」になり名前を読まない', () => {
+      const result = formatTtsMessage('> 🚽', defaultUser);
+      expect(result).toBe('テスト太郎、引用省略');
+    });
+
+    it('名前を連結して150文字を超える場合は切り取って「以下略」を付ける', () => {
+      // 「便器、絵文字、」の7文字 × 30 = 210文字（末尾の「、」を除くと209文字）
+      const result = formatTtsMessage('🚽<:a:1>'.repeat(30), defaultUser);
+      const body = result.replace('テスト太郎、', '');
+      expect(body).toBe('便器、絵文字、'.repeat(30).slice(0, 150) + '以下略');
+    });
   });
 
   describe('メンションの削除', () => {
@@ -783,6 +907,31 @@ describe('辞書置換', () => {
       };
       const result = formatTtsMessage('😀絵文字後', defaultUser, emojiDict);
       expect(result).toBe('テスト太郎、置換済み');
+    });
+
+    it('絵文字のみの投稿では絵文字の名前に辞書置換を適用する', () => {
+      const toiletDict: Dictionary = {
+        apply: (text) => text.replaceAll('便器', 'トイレ')
+      };
+      const result = formatTtsMessage('🚽', defaultUser, toiletDict);
+      expect(result).toBe('テスト太郎、トイレ');
+    });
+
+    it('辞書置換の結果が同じになる連続した絵文字は1回だけ読み上げる', () => {
+      // 😂 と 🤣 は別の名前だが、辞書で同じ読みにそろえた場合
+      const laughDict: Dictionary = {
+        apply: (text) => text.replaceAll('嬉し泣き', '笑').replaceAll('笑い転げる', '笑')
+      };
+      const result = formatTtsMessage('😂🤣', defaultUser, laughDict);
+      expect(result).toBe('テスト太郎、笑');
+    });
+
+    it('カスタム絵文字の「絵文字」は定型文なので辞書置換を適用しない', () => {
+      const labelDict: Dictionary = {
+        apply: (text) => text.replaceAll('絵文字', 'えもじ')
+      };
+      const result = formatTtsMessage('<:smile:123456>', defaultUser, labelDict);
+      expect(result).toBe('テスト太郎、絵文字');
     });
 
     it('辞書置換は文字数制限前に適用される', () => {

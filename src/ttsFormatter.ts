@@ -1,4 +1,5 @@
 import { Dictionary } from './dictionary';
+import { getEmojiName } from './emojiNames';
 
 const MAX_BODY_LENGTH = 150;
 
@@ -21,9 +22,16 @@ const SPOILER_LABEL = 'ネタバレ防止';
 // Discord カスタム絵文字: <:name:id> または <a:name:id>
 const CUSTOM_EMOJI_RE = /<a?:\w+:\d+>/g;
 
-// Unicode 絵文字（Emoji_Presentation / VS16 付きテキスト絵文字 / キーキャップ + 修飾子 + ZWJ シーケンス）
-const EMOJI_COMPONENT_RE = '(?:\\p{Emoji_Presentation}|\\p{Emoji}\\uFE0F)(?:[\\u{1F3FB}-\\u{1F3FF}]|\\u20E3)?';
-const UNICODE_EMOJI_RE = new RegExp(`${EMOJI_COMPONENT_RE}(?:\\u200D${EMOJI_COMPONENT_RE})*`, 'gu');
+// Unicode 絵文字（国旗 / Emoji_Presentation / VS16 付きテキスト絵文字 + 肌色修飾子・キーキャップ・タグ列 + ZWJ シーケンス）
+// 国旗の地域指示子は単体でも Emoji_Presentation なので、2文字の組を先に試して1つの絵文字として扱う
+const EMOJI_COMPONENT_RE = '(?:\\p{Emoji_Presentation}|\\p{Emoji}\\uFE0F)(?:[\\u{1F3FB}-\\u{1F3FF}]|\\u20E3|[\\u{E0020}-\\u{E007E}]+\\u{E007F})?';
+const UNICODE_EMOJI_SRC = `\\p{Regional_Indicator}{2}|${EMOJI_COMPONENT_RE}(?:\\u200D${EMOJI_COMPONENT_RE})*`;
+const UNICODE_EMOJI_RE = new RegExp(UNICODE_EMOJI_SRC, 'gu');
+
+// カスタム絵文字と Unicode 絵文字を1つずつ取り出す
+const EMOJI_TOKEN_RE = new RegExp(`${CUSTOM_EMOJI_RE.source}|${UNICODE_EMOJI_SRC}`, 'gu');
+// カスタム絵文字や名前の分からない絵文字の読み（定型文なので辞書は適用しない）
+const EMOJI_LABEL = '絵文字';
 
 // メンション: <@id>, <@!id>, <@&id>, <#id>
 const MENTION_RE = /<@[!&]?\d+>|<#\d+>/g;
@@ -92,6 +100,31 @@ function formatAttachmentLabel (counts: AttachmentCounts): string {
   return parts.join('・');
 }
 
+function readUnicodeEmojiName (emoji: string, dict?: Dictionary): string {
+  const name = getEmojiName(emoji);
+  if (name === undefined) {
+    return EMOJI_LABEL;
+  }
+  return dict ? dict.apply(name) : name;
+}
+
+// 絵文字（と空白）だけで構成される本文なら、絵文字の名前を「、」でつないだ読みを返す。そうでなければ空文字。
+// 連打された同じ絵文字で同じ言葉を繰り返さないよう、連続して同じ読みになるものは1つにまとめる
+function readEmojiOnlyText (text: string, dict?: Dictionary): string {
+  const tokens = text.match(EMOJI_TOKEN_RE) ?? [];
+  if (tokens.length === 0 || text.replace(EMOJI_TOKEN_RE, '').trim() !== '') {
+    return '';
+  }
+  const names: string[] = [];
+  for (const token of tokens) {
+    const name = token.startsWith('<') ? EMOJI_LABEL : readUnicodeEmojiName(token, dict);
+    if (names[names.length - 1] !== name) {
+      names.push(name);
+    }
+  }
+  return names.join('、');
+}
+
 // リプライ先の呼びかけ。名前が解決できない場合は付けない
 function formatReplyPrefix (replyTo: TtsUser, dict?: Dictionary): string {
   const name = resolveName(replyTo, dict);
@@ -115,6 +148,9 @@ export function formatTtsMessage (text: string, user: TtsUser, dict?: Dictionary
 
   // 単一行引用（>）を「引用省略」に置換
   body = body.replace(SINGLE_LINE_QUOTE_RE, '引用省略\n');
+
+  // 絵文字のみの投稿かどうかは、絵文字を削除する前の本文で判定する
+  const emojiSource = body;
 
   // カスタム絵文字の削除
   body = body.replace(CUSTOM_EMOJI_RE, '');
@@ -143,12 +179,12 @@ export function formatTtsMessage (text: string, user: TtsUser, dict?: Dictionary
     body = SPOILER_LABEL;
   }
 
-  // 処理後に本文が空の場合
+  // 処理後に本文が空の場合は添付を読み上げる。添付もなく絵文字だけの投稿なら絵文字の名前を読み上げる
+  // （「🚽」だけで離席を伝えるなど、絵文字だけの投稿にも意味があるため）
   if (body.length === 0) {
     const label = attachments ? formatAttachmentLabel(attachments) : '';
-    if (label.length > 0) {
-      body = label;
-    } else {
+    body = label.length > 0 ? label : readEmojiOnlyText(emojiSource, dict);
+    if (body.length === 0) {
       return '';
     }
   }
