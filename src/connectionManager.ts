@@ -25,6 +25,15 @@ function attachLogging (guildId: string, connection: VoiceConnection, player: Au
     if (oldState.status !== newState.status) {
       console.log(`ボイス接続 (${guildId}): ${oldState.status} → ${describeConnectionState(newState)}`);
     }
+    // WebSocket が 4014 以外で閉じられると接続は signalling に戻るだけで、状態にクローズコードが残らない。
+    // Discord に接続を拒否された理由を知るため、networking が作られるたびに close を監視する
+    const oldNetworking = 'networking' in oldState ? oldState.networking : undefined;
+    const newNetworking = 'networking' in newState ? newState.networking : undefined;
+    if (newNetworking && newNetworking !== oldNetworking) {
+      newNetworking.once('close', (code: number) => {
+        console.log(`ボイス接続 (${guildId}): WebSocket が閉じられました (closeCode=${code})`);
+      });
+    }
   });
   connection.on('error', (error) => {
     console.error(`ボイス接続エラー (${guildId}):`, error);

@@ -239,6 +239,41 @@ describe('ConnectionManager', () => {
         expect(logSpy).toHaveBeenCalledWith('ボイス接続 (guild1): ready → disconnected (reason=EndpointRemoved)');
       });
 
+      it('接続中に WebSocket が閉じられたらクローズコードをログに出す', () => {
+        // connecting → signalling に戻る経路では、接続の状態にクローズコードが残らないため
+        const networking = new EventEmitter();
+        connection.emit('stateChange', { status: 'signalling' }, { status: 'connecting', networking });
+        logSpy.mockClear();
+
+        networking.emit('close', 4017);
+
+        expect(logSpy).toHaveBeenCalledWith('ボイス接続 (guild1): WebSocket が閉じられました (closeCode=4017)');
+      });
+
+      it('同じ networking のまま状態が変わっても close の listener を重ねて付けない', () => {
+        const networking = new EventEmitter();
+        connection.emit('stateChange', { status: 'signalling' }, { status: 'connecting', networking });
+        connection.emit('stateChange', { status: 'connecting', networking }, { status: 'ready', networking });
+        logSpy.mockClear();
+
+        networking.emit('close', 4006);
+
+        expect(logSpy).toHaveBeenCalledTimes(1);
+      });
+
+      it('再接続で networking が作り直されたら新しい networking の close もログに出す', () => {
+        const networking1 = new EventEmitter();
+        const networking2 = new EventEmitter();
+        connection.emit('stateChange', { status: 'signalling' }, { status: 'connecting', networking: networking1 });
+        connection.emit('stateChange', { status: 'connecting', networking: networking1 }, { status: 'signalling' });
+        connection.emit('stateChange', { status: 'signalling' }, { status: 'connecting', networking: networking2 });
+        logSpy.mockClear();
+
+        networking2.emit('close', 4006);
+
+        expect(logSpy).toHaveBeenCalledWith('ボイス接続 (guild1): WebSocket が閉じられました (closeCode=4006)');
+      });
+
       it('error イベントはエラーログに出し、プロセスを落とさない', () => {
         // listener がない EventEmitter の error は例外になり、プロセスごと落ちる
         const error = new Error('UDP 接続失敗');
