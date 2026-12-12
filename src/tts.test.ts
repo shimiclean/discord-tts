@@ -203,6 +203,65 @@ describe('TtsClient', () => {
     expect(mockCreate).toHaveBeenCalledTimes(2);
   });
 
+  describe('失敗のログ', () => {
+    let warnSpy: jest.SpyInstance;
+
+    beforeEach(() => {
+      jest.spyOn(console, 'log').mockImplementation(() => {});
+      warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    });
+
+    afterEach(() => {
+      jest.restoreAllMocks();
+    });
+
+    const createClient = () => new TtsClient({
+      baseUrl: 'https://api.example.com/v1',
+      model: 'tts-1',
+      apiKey: 'test-key',
+      voice: 'alloy'
+    });
+
+    it('失敗した試行ごとに何回目かと理由を警告ログに出す', async () => {
+      const audioData = new Uint8Array([1]).buffer;
+      mockCreate
+        .mockRejectedValueOnce(new Error('502 Bad Gateway'))
+        .mockRejectedValueOnce(new Error('Connection error.'))
+        .mockResolvedValue({ arrayBuffer: jest.fn().mockResolvedValue(audioData) });
+
+      await createClient().synthesize('hello');
+
+      expect(warnSpy).toHaveBeenCalledTimes(2);
+      expect(warnSpy).toHaveBeenNthCalledWith(1, 'TTS API 失敗 (1/3) model=tts-1 voice=alloy: 502 Bad Gateway');
+      expect(warnSpy).toHaveBeenNthCalledWith(2, 'TTS API 失敗 (2/3) model=tts-1 voice=alloy: Connection error.');
+    });
+
+    it('3回とも失敗した場合は3回分の警告ログを出す', async () => {
+      mockCreate.mockRejectedValue(new Error('401 Unauthorized'));
+
+      await expect(createClient().synthesize('hello')).rejects.toThrow('401 Unauthorized');
+
+      expect(warnSpy).toHaveBeenCalledTimes(3);
+      expect(warnSpy).toHaveBeenLastCalledWith('TTS API 失敗 (3/3) model=tts-1 voice=alloy: 401 Unauthorized');
+    });
+
+    it('成功した場合は警告ログを出さない', async () => {
+      mockCreate.mockResolvedValue({ arrayBuffer: jest.fn().mockResolvedValue(new Uint8Array([1]).buffer) });
+
+      await createClient().synthesize('hello');
+
+      expect(warnSpy).not.toHaveBeenCalled();
+    });
+
+    it('Error 以外の値で失敗した場合もその値をログに出す', async () => {
+      mockCreate.mockRejectedValue('文字列のエラー');
+
+      await expect(createClient().synthesize('hello')).rejects.toBe('文字列のエラー');
+
+      expect(warnSpy).toHaveBeenCalledWith('TTS API 失敗 (1/3) model=tts-1 voice=alloy: 文字列のエラー');
+    });
+  });
+
   it('成功した場合はリトライしない', async () => {
     const audioData = new Uint8Array([1, 2, 3, 4]).buffer;
     mockCreate.mockResolvedValue({ arrayBuffer: jest.fn().mockResolvedValue(audioData) });

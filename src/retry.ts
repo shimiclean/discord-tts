@@ -1,4 +1,4 @@
-const MAX_RETRIES = 3;
+export const MAX_RETRIES = 3;
 
 // リトライして結果を返す。すべて失敗した場合は最後のエラーを呼び出し元に投げる
 export async function withRetryResult<T> (fn: () => Promise<T>): Promise<T> {

@@ -1,6 +1,6 @@
 import OpenAI from 'openai';
 import { TtsVoiceConfig } from './speakerConfig';
-import { withRetryResult } from './retry';
+import { MAX_RETRIES, withRetryResult } from './retry';
 
 export interface TtsClientOptions {
   baseUrl: string;
@@ -39,16 +39,24 @@ export class TtsClient {
     const { model, voice } = this.resolveVoice(overrides);
     console.log(`[TTS] model=${model} voice=${voice} text="${text}"`);
 
-    // 一時的な API エラーで発言が丸ごと失われないようリトライする
+    // 一時的な API エラーで発言が丸ごと失われないようリトライする。
+    // 最終的に成功しても途中の失敗は API の不調の兆候なので、試行ごとにログに出す
+    let attempt = 0;
     return withRetryResult(async () => {
-      const response = await this.client.audio.speech.create({
-        model,
-        input: text,
-        voice
-      });
+      attempt++;
+      try {
+        const response = await this.client.audio.speech.create({
+          model,
+          input: text,
+          voice
+        });
 
-      const arrayBuffer = await response.arrayBuffer();
-      return Buffer.from(arrayBuffer);
+        const arrayBuffer = await response.arrayBuffer();
+        return Buffer.from(arrayBuffer);
+      } catch (e) {
+        console.warn(`TTS API 失敗 (${attempt}/${MAX_RETRIES}) model=${model} voice=${voice}: ${e instanceof Error ? e.message : e}`);
+        throw e;
+      }
     });
   }
 }

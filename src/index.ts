@@ -79,8 +79,10 @@ const messageQueue = new MessageQueue<Readable>({
     try {
       await entersState(player, AudioPlayerStatus.Idle, 30_000);
     } catch (e: unknown) {
+      // entersState の AbortError はタイムアウトでのみ発生する。
+      // 再生が始まらない（接続が Ready でなく autopaused のまま等）か終わらない場合なので、そのときの状態を出す
       if (e instanceof Error && e.name === 'AbortError') {
-        console.log(`TTS 中断 (${guildId}): プレイヤーが破棄されました`);
+        console.warn(`TTS 再生タイムアウト (${guildId}): 30秒以内に再生が終わりませんでした (player=${player.state.status})`);
         return;
       }
       throw e;
@@ -130,7 +132,8 @@ function enqueueTts (
         )
       : await createAudioStream(text, voiceOverrides, speed);
   }).catch((e: unknown) => {
-    console.warn(`TTS スキップ (${guildId}): ${e instanceof Error ? e.message : e}`);
+    // 合成の失敗（リトライ上限到達）とキューからの破棄（上限超過・/queue-clear）のどちらもここに来る
+    console.warn(`TTS スキップ (${guildId}) text="${text}": ${e instanceof Error ? e.message : e}`);
   });
 }
 

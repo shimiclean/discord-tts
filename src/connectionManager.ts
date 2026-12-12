@@ -1,9 +1,47 @@
 import {
   VoiceConnection,
+  VoiceConnectionState,
   VoiceConnectionStatus,
+  VoiceConnectionDisconnectReason,
   AudioPlayer,
+  AudioPlayerState,
+  AudioPlayerStatus,
   entersState
 } from '@discordjs/voice';
+
+function describeConnectionState (state: VoiceConnectionState): string {
+  if (state.status !== VoiceConnectionStatus.Disconnected) {
+    return state.status;
+  }
+  const reason = `reason=${VoiceConnectionDisconnectReason[state.reason]}`;
+  const closeCode = 'closeCode' in state ? `, closeCode=${state.closeCode}` : '';
+  return `${state.status} (${reason}${closeCode})`;
+}
+
+// 接続・プレイヤーの状態と error をログに出す。
+// error に listener がないと EventEmitter が例外を投げてプロセスごと落ちるため、必ず listener を付ける
+function attachLogging (guildId: string, connection: VoiceConnection, player: AudioPlayer): void {
+  connection.on('stateChange', (oldState, newState) => {
+    if (oldState.status !== newState.status) {
+      console.log(`ボイス接続 (${guildId}): ${oldState.status} → ${describeConnectionState(newState)}`);
+    }
+  });
+  connection.on('error', (error) => {
+    console.error(`ボイス接続エラー (${guildId}):`, error);
+  });
+
+  // 通常の再生（idle / buffering / playing）は発言ごとに遷移してうるさいので、
+  // 接続が Ready でないために起きる自動一時停止の出入りだけを出す
+  player.on('stateChange', (oldState: AudioPlayerState, newState: AudioPlayerState) => {
+    if (oldState.status !== newState.status &&
+      (oldState.status === AudioPlayerStatus.AutoPaused || newState.status === AudioPlayerStatus.AutoPaused)) {
+      console.log(`プレイヤー (${guildId}): ${oldState.status} → ${newState.status}`);
+    }
+  });
+  player.on('error', (error) => {
+    console.error(`再生エラー (${guildId}):`, error);
+  });
+}
 
 interface ConnectionEntry {
   connection: VoiceConnection;
@@ -19,6 +57,7 @@ export class ConnectionManager {
       existing.connection.destroy();
     }
     this.entries.set(guildId, { connection, player });
+    attachLogging(guildId, connection, player);
 
     connection.on(VoiceConnectionStatus.Disconnected, async () => {
       try {

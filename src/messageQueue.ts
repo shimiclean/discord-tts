@@ -82,6 +82,24 @@ export class MessageQueue<T> {
     return entry.prepared;
   }
 
+  private async run (guildId: string, entry: QueueEntry<T>, prepared: Promise<T>): Promise<void> {
+    let value: T;
+    try {
+      value = await prepared;
+    } catch (error) {
+      // 準備の失敗は呼び出し元に返す（読み上げ本文などの文脈を付けてログに出せるのは呼び出し元のため）
+      entry.reject(error instanceof Error ? error : new Error(String(error)));
+      return;
+    }
+
+    try {
+      await this.handlers.consume(guildId, value);
+    } catch (error) {
+      console.error('キュータスク エラー:', error);
+    }
+    entry.resolve();
+  }
+
   private async processNext (guildId: string): Promise<void> {
     if (this.processing.get(guildId)) {
       return;
@@ -101,13 +119,7 @@ export class MessageQueue<T> {
       this.start(queue[0]);
     }
 
-    try {
-      await this.handlers.consume(guildId, await prepared);
-    } catch (error) {
-      console.error('キュータスク エラー:', error);
-    }
-
-    entry.resolve();
+    await this.run(guildId, entry, prepared);
     this.processing.set(guildId, false);
     this.processNext(guildId);
   }

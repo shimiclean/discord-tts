@@ -59,15 +59,23 @@ describe('MessageQueue', () => {
   });
 
   it('準備が失敗しても後続のタスクは処理される', async () => {
-    const errorSpy = jest.spyOn(console, 'error').mockImplementation();
-
     const p1 = queue.enqueue('guild1', () => Promise.reject(new Error('準備エラー')));
     const p2 = queue.enqueue('guild1', prepare('2'));
 
-    await Promise.all([p1, p2]);
+    await expect(p1).rejects.toThrow('準備エラー');
+    await p2;
 
     expect(consumed).toEqual(['2']);
-    expect(errorSpy).toHaveBeenCalledWith('キュータスク エラー:', expect.any(Error));
+  });
+
+  it('準備の失敗は enqueue の reject で呼び出し元に伝え、キュー側ではログに出さない', async () => {
+    // 呼び出し元が読み上げ本文などの文脈を付けてログに出せるようにするため
+    const errorSpy = jest.spyOn(console, 'error').mockImplementation();
+    const error = new Error('準備エラー');
+
+    await expect(queue.enqueue('guild1', () => Promise.reject(error))).rejects.toBe(error);
+
+    expect(errorSpy).not.toHaveBeenCalled();
     errorSpy.mockRestore();
   });
 
@@ -180,7 +188,6 @@ describe('MessageQueue', () => {
     });
 
     it('先行して準備したタスクが失敗しても後続は処理される', async () => {
-      const errorSpy = jest.spyOn(console, 'error').mockImplementation();
       const block = blocker();
       const prefetchQueue = new MessageQueue<string>({
         consume: async (_guildId, value) => {
@@ -193,16 +200,15 @@ describe('MessageQueue', () => {
       });
 
       prefetchQueue.enqueue('guild1', prepare('1'));
-      prefetchQueue.enqueue('guild1', () => Promise.reject(new Error('準備エラー')));
+      const p2 = prefetchQueue.enqueue('guild1', () => Promise.reject(new Error('準備エラー')));
       const p3 = prefetchQueue.enqueue('guild1', prepare('3'));
 
       await tick();
       block.release();
+      await expect(p2).rejects.toThrow('準備エラー');
       await p3;
 
       expect(consumed).toEqual(['1', '3']);
-      expect(errorSpy).toHaveBeenCalledWith('キュータスク エラー:', expect.any(Error));
-      errorSpy.mockRestore();
     });
   });
 

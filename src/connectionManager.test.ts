@@ -1,3 +1,4 @@
+import { EventEmitter } from 'events';
 import { ConnectionManager } from './connectionManager';
 import { createAudioPlayer } from '@discordjs/voice';
 
@@ -8,7 +9,8 @@ const mockGetVoiceConnection = jest.fn();
 jest.mock('@discordjs/voice', () => ({
   getVoiceConnection: (...args: unknown[]) => mockGetVoiceConnection(...args),
   createAudioPlayer: jest.fn(() => ({
-    stop: jest.fn()
+    stop: jest.fn(),
+    on: jest.fn()
   })),
   VoiceConnectionStatus: {
     Disconnected: 'disconnected',
@@ -17,8 +19,39 @@ jest.mock('@discordjs/voice', () => ({
     Ready: 'ready',
     Destroyed: 'destroyed'
   },
+  VoiceConnectionDisconnectReason: {
+    0: 'WebSocketClose',
+    1: 'AdapterUnavailable',
+    2: 'EndpointRemoved',
+    3: 'Manual',
+    WebSocketClose: 0,
+    AdapterUnavailable: 1,
+    EndpointRemoved: 2,
+    Manual: 3
+  },
+  AudioPlayerStatus: {
+    Idle: 'idle',
+    Buffering: 'buffering',
+    Playing: 'playing',
+    Paused: 'paused',
+    AutoPaused: 'autopaused'
+  },
   entersState: jest.fn().mockRejectedValue(new Error('timeout'))
 }));
+
+// 状態遷移・error イベントを実際に発火させるためのモック
+function createEmitterConnection (channelId = 'channel1') {
+  return Object.assign(new EventEmitter(), {
+    destroy: jest.fn(),
+    joinConfig: { channelId }
+  });
+}
+
+function createEmitterPlayer () {
+  return Object.assign(new EventEmitter(), {
+    stop: jest.fn()
+  });
+}
 
 function createMockConnection (guildId: string, channelId = 'channel1') {
   const connection = {
@@ -157,6 +190,94 @@ describe('ConnectionManager', () => {
 
     it('未登録のギルドIDに対してundefinedを返す', () => {
       expect(manager.getChannelId('unknown')).toBeUndefined();
+    });
+  });
+
+  describe('状態のログ', () => {
+    let logSpy: jest.SpyInstance;
+    let errorSpy: jest.SpyInstance;
+    let connection: ReturnType<typeof createEmitterConnection>;
+    let player: ReturnType<typeof createEmitterPlayer>;
+
+    beforeEach(() => {
+      logSpy = jest.spyOn(console, 'log').mockImplementation(() => {});
+      errorSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+      connection = createEmitterConnection();
+      player = createEmitterPlayer();
+      manager.register('guild1', connection as any, player as any);
+    });
+
+    afterEach(() => {
+      logSpy.mockRestore();
+      errorSpy.mockRestore();
+    });
+
+    describe('ボイス接続', () => {
+      it('状態が変わったら遷移をログに出す', () => {
+        connection.emit('stateChange', { status: 'signalling' }, { status: 'connecting' });
+        expect(logSpy).toHaveBeenCalledWith('ボイス接続 (guild1): signalling → connecting');
+      });
+
+      it('Ready になったこともログに出す', () => {
+        connection.emit('stateChange', { status: 'connecting' }, { status: 'ready' });
+        expect(logSpy).toHaveBeenCalledWith('ボイス接続 (guild1): connecting → ready');
+      });
+
+      it('状態が同じままの stateChange はログに出さない', () => {
+        // 接続内部の networking が入れ替わっただけでも stateChange は発火する
+        connection.emit('stateChange', { status: 'ready' }, { status: 'ready' });
+        expect(logSpy).not.toHaveBeenCalled();
+      });
+
+      it('切断時は切断理由と WebSocket のクローズコードを付ける', () => {
+        connection.emit('stateChange', { status: 'ready' }, { status: 'disconnected', reason: 0, closeCode: 4017 });
+        expect(logSpy).toHaveBeenCalledWith('ボイス接続 (guild1): ready → disconnected (reason=WebSocketClose, closeCode=4017)');
+      });
+
+      it('クローズコードがない切断は切断理由だけを付ける', () => {
+        connection.emit('stateChange', { status: 'ready' }, { status: 'disconnected', reason: 2 });
+        expect(logSpy).toHaveBeenCalledWith('ボイス接続 (guild1): ready → disconnected (reason=EndpointRemoved)');
+      });
+
+      it('error イベントはエラーログに出し、プロセスを落とさない', () => {
+        // listener がない EventEmitter の error は例外になり、プロセスごと落ちる
+        const error = new Error('UDP 接続失敗');
+        expect(() => connection.emit('error', error)).not.toThrow();
+        expect(errorSpy).toHaveBeenCalledWith('ボイス接続エラー (guild1):', error);
+      });
+    });
+
+    describe('プレイヤー', () => {
+      it('自動一時停止になったらログに出す', () => {
+        player.emit('stateChange', { status: 'playing' }, { status: 'autopaused' });
+        expect(logSpy).toHaveBeenCalledWith('プレイヤー (guild1): playing → autopaused');
+      });
+
+      it('自動一時停止から復帰したらログに出す', () => {
+        player.emit('stateChange', { status: 'autopaused' }, { status: 'playing' });
+        expect(logSpy).toHaveBeenCalledWith('プレイヤー (guild1): autopaused → playing');
+      });
+
+      it('通常の再生の遷移はログに出さない（発言ごとに出てうるさいため）', () => {
+        player.emit('stateChange', { status: 'idle' }, { status: 'buffering' });
+        player.emit('stateChange', { status: 'buffering' }, { status: 'playing' });
+        player.emit('stateChange', { status: 'playing' }, { status: 'idle' });
+        expect(logSpy).not.toHaveBeenCalled();
+      });
+
+      it('error イベントはエラーログに出し、プロセスを落とさない', () => {
+        const error = new Error('ffmpeg が異常終了');
+        expect(() => player.emit('error', error)).not.toThrow();
+        expect(errorSpy).toHaveBeenCalledWith('再生エラー (guild1):', error);
+      });
+    });
+
+    it('上書き登録で破棄された旧接続のログには旧接続のギルドIDが出る', () => {
+      // 再登録後に旧接続が destroyed に遷移しても、ギルドIDが分かるようにする
+      const connection2 = createEmitterConnection();
+      manager.register('guild1', connection2 as any, createEmitterPlayer() as any);
+      connection.emit('stateChange', { status: 'ready' }, { status: 'destroyed' });
+      expect(logSpy).toHaveBeenCalledWith('ボイス接続 (guild1): ready → destroyed');
     });
   });
 
