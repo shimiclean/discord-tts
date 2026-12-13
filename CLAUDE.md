@@ -37,6 +37,11 @@
 - `./build.sh` — Docker イメージのビルド
 - `./start.sh` — ビルド後に Bot を起動（`--skip-build` でビルドスキップ可）
 - `./invite.sh <クライアントID>` — Bot 招待用 OAuth2 URL を生成
+- `./node-env.sh <コマンド>` — Dockerfile と同じメジャーバージョンの Node.js でコマンドを実行（ローカルの Node.js が同じメジャーバージョンならローカル、違えば podman コンテナ。python3/make/g++ 入りのイメージ `discord-tts-node-tools:<メジャー>` を自動でビルドする）。コンテナでは `.env` を空ファイルで覆い（サードパーティのコードに Bot の認証情報を見せないため）、SELinux のラベルは張り替えない（`:Z` で張り替えると起動中の Bot のコンテナが config/・cache/ にアクセスできなくなるため）
+- `./check-updates.sh` — 依存パッケージ（npm・GitHub Actions・Docker イメージ）の更新を確認。GitHub API のレート制限を避けるため `gh auth token` のトークンを `UPDATES_GITHUB_API_TOKEN` で `updates` に渡す（未ログインならエラー）
+- `./rebuild-deps.sh` — node_modules と package-lock.json を作り直し、ネイティブモジュールを `npm rebuild` する。ロックファイルは package.json だけを置いた一時ディレクトリで解決する（既存の node_modules があると npm がインストール済みのバージョンを使い回すため）。解決に失敗した場合は何も変更しない
+- `deps-config.sh` — 上記2スクリプトの共通設定（`COOLDOWN_DAYS`: 公開から指定日数が経っていないバージョンは使わない）
+- `/update-deps` スキル（`.claude/skills/update-deps/`）— 依存パッケージを更新してコミットし、PR を作成する（ユーザーが起動する）
 
 ## 環境変数（.env）
 
